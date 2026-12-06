@@ -387,7 +387,7 @@ def run_batch(bank, state, cap, seen, n, spacing):
             if state["count"] % 2 == 0:
                 want_types = ("case2", "igai", "live", "ninchi", "hanten")
             else:
-                want_types = ("igai", "live", "ninchi", "hanten", "jisseki", "bui", "rapport", "hozon", "kyokan", "kyoiku")
+                want_types = ("kenshin", "story", "kadai", "faq", "chigai", "igai", "live", "ninchi", "hanten", "jisseki", "bui", "rapport", "hozon", "kyokan", "kyoiku")
         else:
             want_types = ("ninchi", "hanten", "yt", "bui", "dantei", "winning") if 6 <= hour < 10 else None
         try:

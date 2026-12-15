@@ -129,6 +129,15 @@ def today_category():
     return cat
 
 
+def slot_ok(t):
+    """slot=am の投稿は5〜11時、pm は17〜23時だけに出す（朝食ネタを夜に出さない）"""
+    sl = t.get("slot")
+    if not sl:
+        return True
+    h = datetime.now(JST).hour
+    return (5 <= h < 12) if sl == "am" else (17 <= h <= 23)
+
+
 def post_one(bank, state, cap, seen, target_cat, want_local=False, want_shindan=False, want_disease=None, want_types=None):
     """1ツリー投稿。診断回>地域回>疾患交互>今日の型 の優先で選ぶ。重複(seen)回避。"""
     n = len(bank)
@@ -147,7 +156,7 @@ def post_one(bank, state, cap, seen, target_cat, want_local=False, want_shindan=
         for wt in want_types:
             for off in range(n):
                 t = bank[(state["idx"] + off) % n]
-                if t.get("type") == wt and dz_ok(t) and hook_of(t) not in seen:
+                if t.get("type") == wt and dz_ok(t) and hook_of(t) not in seen and slot_ok(t):
                     pick = (state["idx"] + off) % n; break
             if pick is not None:
                 break
@@ -395,7 +404,7 @@ def run_batch(bank, state, cap, seen, n, spacing):
             if state["count"] % 2 == 0:
                 want_types = ("case2", "igai", "live", "ninchi", "hanten")
             else:
-                want_types = ("kenshin", "story", "kadai", "faq", "chigai", "igai", "live", "ninchi", "hanten", "jisseki", "bui", "rapport", "hozon", "kyokan", "kyoiku")
+                want_types = ("rapport2", "kenshin", "story", "kadai", "faq", "chigai", "igai", "live", "ninchi", "hanten", "jisseki", "bui", "rapport", "hozon", "kyokan", "kyoiku")
         else:
             want_types = ("ninchi", "hanten", "yt", "bui", "dantei", "winning") if 6 <= hour < 10 else None
         try:

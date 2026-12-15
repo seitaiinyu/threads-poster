@@ -143,10 +143,14 @@ def post_one(bank, state, cap, seen, target_cat, want_local=False, want_shindan=
                 pick = (state["idx"] + off) % n; break
     # ⓪.5 朝の勝ちパターン枠: 指定typeかつ疾患一致かつ未投稿
     if pick is None and want_types:
-        for off in range(n):
-            t = bank[(state["idx"] + off) % n]
-            if t.get("type") in want_types and dz_ok(t) and hook_of(t) not in seen:
-                pick = (state["idx"] + off) % n; break
+        # 先頭の型から順に探す（優先順）。同じ型の中では idx から順に回す
+        for wt in want_types:
+            for off in range(n):
+                t = bank[(state["idx"] + off) % n]
+                if t.get("type") == wt and dz_ok(t) and hook_of(t) not in seen:
+                    pick = (state["idx"] + off) % n; break
+            if pick is not None:
+                break
     # ① 地域回: local=True かつ 疾患一致 かつ 未投稿
     if pick is None and want_local:
         # 越谷あるある型(local2)を先に、無ければ旧地域型

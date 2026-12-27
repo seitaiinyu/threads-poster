@@ -249,6 +249,8 @@ def main():
     bank = load(CFG["bank"], [])
     # 季節限定投稿(until)の期限切れを除外
     bank = [t for t in bank if not t.get("until") or today <= t["until"]]
+    # 開始日(since)前の投稿は除外（正月太りネタを年内に出さない等）
+    bank = [t for t in bank if not t.get("since") or today >= t["since"]]
     # 曜日限定投稿(wd: 月=0〜日=6)は該当曜日のみ配信対象(例: 週末ネタは金土日だけ)
     wd_now = datetime.now(JST).weekday()
     bank = [t for t in bank if not t.get("wd") or wd_now in t["wd"]]

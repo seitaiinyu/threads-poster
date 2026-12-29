@@ -23,7 +23,8 @@ CONFIG = {
     # shindan_weekdays: 診断誘導を出す曜日(月=0)。火・金・日の週3本、各日その日の1本目に。
     # 【停止中】2026-07-18〜08-07 は完全停止（シャドウバンのリセット狙い）。
     # from を 2026-08-08 にして自動再開。再開後は1日2本の慎重運用。
-    "diet": {"bank": "content_bank.json",    "state": "state.json",    "log": "post_log.jsonl",    "cap": 5,  "from": "2026-08-08", "cta_every": 0, "batch": 3,  "spacing": 900, "local_every": 0, "dedup_hours": 168, "shindan_weekdays": [1, 4, 6], "image_ab": False},
+    # 現行: 自動はビフォーアフター事例(case2)を1日3本だけ。他の投稿はすべて手動。
+    "diet": {"bank": "content_bank.json",    "state": "state.json",    "log": "post_log.jsonl",    "cap": 3,  "from": "2026-08-08", "cta_every": 0, "batch": 1, "spacing": 900, "local_every": 0, "dedup_hours": 168, "shindan_weekdays": [1, 4, 6], "image_ab": False},
     # local_every: N投稿に1本を地域特化(local=True)にする（商圏向け）。地域投稿のCTAは2回に1回
     "yu":   {"bank": "content_bank_yu.json", "state": "state_yu.json", "log": "post_log_yu.jsonl", "cap": 28, "from": "2026-06-11", "cta_every": 4, "batch": 12, "spacing": 180, "local_every": 6, "disease_rotate": True, "shindan_weekdays": [0,1,2,3,4,5,6], "shindan_slots": [0, 14], "dedup_hours": 168},
 }
@@ -160,6 +161,10 @@ def post_one(bank, state, cap, seen, target_cat, want_local=False, want_shindan=
                     pick = (state["idx"] + off) % n; break
             if pick is not None:
                 break
+    # diet は want_types(case2) のみ。該当が無ければ他の型に落とさずスキップ
+    if pick is None and ACCT == "diet":
+        print(f"[{ACCT}] 未投稿の{'/'.join(want_types or ())}が無いためスキップ。")
+        return False
     # ① 地域回: local=True かつ 疾患一致 かつ 未投稿
     if pick is None and want_local:
         # 越谷あるある型(local2)を先に、無ければ旧地域型
@@ -241,6 +246,23 @@ def business_day():
     return (datetime.now(JST) - timedelta(hours=3)).strftime("%Y-%m-%d")
 
 
+def logged_count(day):
+    """投稿ログ(自動投稿分のみ)から、指定の営業日(JST・3時始まり)の本数を数える。"""
+    p = os.path.join(DIR, CFG["log"])
+    if not os.path.exists(p):
+        return 0
+    count = 0
+    with open(p, encoding="utf-8") as f:
+        for line in f:
+            try:
+                ts = datetime.fromisoformat(json.loads(line)["ts"]).astimezone(JST)
+            except (ValueError, KeyError, TypeError):
+                continue  # 空行・壊れた行は数えない
+            if (ts - timedelta(hours=3)).strftime("%Y-%m-%d") == day:
+                count += 1
+    return count
+
+
 def main():
     today = business_day()
     if today < CFG["from"]:
@@ -264,8 +286,12 @@ def main():
 
     # 重複防止＋当日上限: API実データから直近フックと当日投稿数を取得
     seen, today_count = fetch_recent(CFG.get("dedup_hours", 48))
-    # 当日数はAPI実数と状態の大きい方を採用（Git状態が失われても過剰投稿しない）
-    state["count"] = max(state["count"], today_count)
+    if ACCT == "diet":
+        # diet は手動投稿が多いため、API実数ではなく自動投稿ログの当日件数で数える
+        state["count"] = logged_count(today)
+    else:
+        # 当日数はAPI実数と状態の大きい方を採用（Git状態が失われても過剰投稿しない）
+        state["count"] = max(state["count"], today_count)
 
     # ゴールデンタイム3分割: 現在時刻(JST)に応じて「その枠までの累計目標」まで投稿。
     #   朝枠(〜昼) 1/3 / 夕枠(〜夜21時) 2/3 / 夜枠(22時〜) 全量
@@ -275,22 +301,17 @@ def main():
     # 実データ(14日): 1時914 / 2時843 / 19時856 / 0時610 / 23時572 が好調。
     # 8時48・14時44・20時46 は壊滅的なため、その枠には配信しない。
     # 1日は3時始まり(business_day)なので、深夜0-2時が「その日の最終枠」になる。
-    # A1(回復期): 実データで朝(368〜2802)が夜(105〜232)の3〜10倍 → 3本中2本を朝に。
     if ACCT == "diet":
-        # 端数計算(ceil(3*0.67)=3)で朝3本になるバグ→本数を明示。
-        # GH発火の大幅遅延でウィンドウ外に着地→全スキップになる問題→枠を広げて必ず追いつく。
-        if 5 <= hour < 7:
-            target = 1           # 朝は5時・7時・9時に1本ずつ分散(7時台が最も伸びる)
-        elif 7 <= hour < 9:
-            target = 2
-        elif 9 <= hour < 12:
-            target = 3
-        elif 12 <= hour < 20:
-            target = 3           # 昼は朝分の取りこぼし回収まで
-        elif 20 <= hour <= 23:
-            target = cap         # 夜分は20時以降に(18時台は中央99で最弱・12/27分析)
+        # 自動は1日3本(case2)。値はその時刻までの累計目標。
+        # 発火が遅れた分は後の時間帯で追いつく(1回の起動で1本)。
+        if 7 <= hour < 12:
+            target = 1           # 朝: 1本目(7時以降)
+        elif 12 <= hour < 21:
+            target = 2           # 昼〜夕: 2本目(12時以降)
+        elif 21 <= hour <= 23:
+            target = cap         # 夜: 3本目(21時以降)
         else:
-            target = 0           # 深夜0-5時は投稿しない(表示が伸びず、連投扱いにもなる)
+            target = 0           # 0〜6時台は投稿しない
         batch = int(os.environ.get("BATCH", CFG.get("batch", 1)))
         spacing = CFG.get("spacing", 240)
         remaining = min(target, cap) - state["count"]
@@ -386,27 +407,18 @@ def run_batch(bank, state, cap, seen, n, spacing):
     disease_rotate = CFG.get("disease_rotate", False)
     posted = 0
     for i in range(n):
-        if ACCT == "diet":
-            # A1: 地域投稿は表示が伸びないため朝のゴールデン枠を使わせず、1日の最終投稿(夜)に限定。
-            # 頻度も local_every 日に1回に抑える（毎日は出さない）。
-            day_num = int(today.replace("-", ""))
-            want_local = local_every > 0 and (state["count"] == cap - 1 or (state["count"] == cap - 2 and day_num % 2 == 1))  # 毎日1本(夜の最終枠)+奇数日はもう1本=約3割
-        else:
-            want_local = local_every > 0 and (state["count"] % local_every == 1)
+        # diet は case2 のみのため、地域・診断の優先枠は使わない
+        want_local = ACCT != "diet" and local_every > 0 and (state["count"] % local_every == 1)
         # 診断誘導: 指定スロット(朝枠の1本目=0, 夜枠の1本目=10)に1本ずつ＝1日2本
-        want_shindan = is_shindan_day and state["count"] in CFG.get("shindan_slots", [0])
+        want_shindan = ACCT != "diet" and is_shindan_day and state["count"] in CFG.get("shindan_slots", [0])
         # 疾患交互: 坐骨/腰痛を1本ごとに切替（尽きたら自動で他疾患に補完）
         want_disease = None
         if disease_rotate:
             want_disease = "腰痛" if state["count"] % 2 == 0 else "坐骨"
         # 朝枠は実データで伸びている型(意外な部位/不安名指し/9割断定)に限定
         if ACCT == "diet":
-            # A1: 朝のゴールデン枠は意外性型(igai/bui/live)を最優先
-            # A1: 1・3・5本目は「フック→ビフォーアフター画像」の事例(case2)、2・4本目は文字の型で間を空ける
-            if state["count"] % 2 == 0:
-                want_types = ("case2", "igai", "live", "ninchi", "hanten")
-            else:
-                want_types = ("jiji", "kenshin", "chigai", "igai", "live", "kadai", "faq", "story", "ninchi", "hanten", "jisseki", "bui", "rapport", "hozon", "kyokan", "kyoiku", "rapport2")
+            # A1: 自動はビフォーアフター事例(case2・画像は2投稿目)だけ
+            want_types = ("case2",)
         else:
             want_types = ("ninchi", "hanten", "yt", "bui", "dantei", "winning") if 6 <= hour < 10 else None
         try:

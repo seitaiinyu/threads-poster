@@ -14,6 +14,8 @@ while true; do
     break
   fi
   echo "=== JST ${H}:${M} ==="
+  # 投稿前に最新ログを取り込む（A1はpost_log.jsonlの当日件数が上限判定の基準）
+  git pull -q --no-edit --rebase origin main || true
   BATCH=2 python3 auto_post.py || echo "A2は今回失敗、次回に再試行"
   if [ -n "$DIET_USER_ID" ]; then
     echo "--- アカウント1 ---"
